@@ -1,0 +1,90 @@
+% Build: latexmk -pdf report.tex
+\documentclass[twoside,final]{hcmut-report}
+
+% Encodings
+\usepackage{gensymb,textcomp}
+
+% Better tables
+\usepackage{array,longtable,multicol,multirow,siunitx,tabularx}
+
+% Better enum
+\usepackage{enumitem}
+
+% Graphics
+\usepackage{caption,float}
+\usepackage[export]{adjustbox}
+
+% Diagrams and charts
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds,calc,shapes.geometric}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usepgfplotslibrary{fillbetween,groupplots}
+
+% References
+\usepackage[nameinlink]{cleveref}
+
+% Colours shared by the diagrams and charts (same accent as the slides)
+\definecolor{accent}{HTML}{B94A2E}
+\definecolor{accentlight}{HTML}{D98C75}
+\definecolor{inkgrey}{HTML}{5A5A5A}
+\definecolor{panelgrey}{HTML}{F4F4F4}
+
+% Configurations
+\coursename{Cloud Computing}
+\reporttype{Course Project Report}
+\title{Cloud Infrastructure for an\\E-Commerce Application}
+\advisor{& Thoai Nam &}
+\stuname{%
+  & Nguyen Van Hoang & 2352355 \\
+  & Nguyen Hoang Danh & 2352157 \\
+  & Do Huu Di & 2352162 \\
+}
+\reporttime{December 2026}
+
+
+% Allow looser lines rather than text running into the margin
+\emergencystretch=3em
+
+% Short names used throughout
+\newcommand*\gcp{Google Cloud}
+\newcommand*\file[1]{\texttt{#1}}
+
+\begin{document}
+\coverpage%
+
+\section*{Member list \& Workload}
+\newcounter{memberrowno}
+\setcounter{memberrowno}{0}
+\begin{center}
+  \begin{tabular}{>{\stepcounter{memberrowno}\thememberrowno}llcc}
+    \toprule
+    \multicolumn{1}{c}{\textbf{No.}} & \textbf{Full name} & \textbf{Student ID} & \textbf{Contribution} \\
+    \midrule
+                                     & Nguyen Van Hoang   & 2352355             & 100\%                 \\
+                                     & Nguyen Hoang Danh  & 2352157             & 100\%                 \\
+                                     & Do Huu Di          & 2352162             & 100\%                 \\
+    \bottomrule
+  \end{tabular}
+\end{center}
+\clearpage
+
+\tableofcontents
+\listoffigures
+\listoftables
+
+\clearpage
+\input{chapters/01-introduction.tex}
+\input{chapters/02-background.tex}
+\input{chapters/03-requirements.tex}
+\input{chapters/04-design.tex}
+\input{chapters/05-implementation.tex}
+\input{chapters/06-evaluation.tex}
+\input{chapters/07-discussion.tex}
+\input{chapters/08-conclusion.tex}
+
+\clearpage
+\appendix
+\input{chapters/appendix.tex}
+
+\end{document}

@@ -1,0 +1,270 @@
+\section{Evaluation}\label{sec:evaluation}
+
+All experiments were run on 8 December 2026 against the deployed stack, through the public load balancer,
+exactly as a customer would reach the shop. Raw data and summaries are in \file{results/}.
+
+\subsection{Deployment}\label{sec:eval-deploy}
+\file{scripts/gcp/deploy.sh} created the complete stack from an empty project.
+The first run takes 15--20 minutes, most of it spent creating the Cloud SQL instance; the managed certificate becomes active some minutes later.
+After it finished, the shop answered on \url{http://136.81.124.148} and \url{https://136-81-124-148.nip.io}:
+the storefront, product images (served from Cloud Storage), checkout, order tracking and the seller dashboard worked as on a local installation.
+A product image uploaded through the seller API was stored in the images bucket and was publicly reachable at its Cloud Storage URL, independently of the VM that handled the upload.
+
+\subsection{Demonstration 1: load balancing across zones}\label{sec:eval-lb}
+\paragraph{Method.} With the group at its minimum size of two VMs, 200 sequential requests were sent to \texttt{/api/health} through the load balancer.
+Each answer names the VM and zone that served it, for example \texttt{"instanceId": "diyshop-app-hq2j"} and \texttt{"availabilityZone": "asia-southeast1-a"}.
+
+\paragraph{Result.} Requests were split 96 / 104 between \texttt{diyshop-app-hq2j} (zone~a) and \texttt{diyshop-app-d07p} (zone~b), close to an even split.
+
+\paragraph{Sessions.} The seller logged in once through the load balancer and then called a seller-only API eight times:
+all eight calls returned 200 although they were spread over both VMs.
+In a direct test, a session created on one VM was accepted by the other VM, also after the first VM's application was stopped.
+This confirms requirement R6: the session lives in PostgreSQL, not in one VM's memory.
+
+\subsection{Demonstration 2: autoscaling under load}\label{sec:eval-scaling}
+\paragraph{Method.} The load generator is k6, run in Docker from a laptop in Ho Chi Minh City by \file{scripts/gcp/load-test.sh}; the scenario is in \file{loadtest/storefront.js}.
+Each virtual shopper repeatedly loads the home page, the product list, the category list and one random product, then waits 1\,s.
+The number of virtual shoppers ramps from 0 to 50 in 2 minutes, to 150 in 3 minutes, holds 150 for 8 minutes and ramps down in 2 minutes (15 minutes in total).
+While k6 runs, the script samples the number of running VMs every 15--20 seconds; afterwards it keeps sampling for 15 more minutes to observe scale-in.
+The test passes if fewer than 1\,\% of requests fail and the 95th-percentile latency stays below 1.5\,s.
+
+\paragraph{Result.} \Cref{tab:load-summary} summarises the run and \cref{fig:load} shows its timeline.
+
+\begin{table}[H]
+  \centering
+  \caption{Load-test results}%
+  \label{tab:load-summary}
+  \begin{tabular}{@{}lr@{}}
+    \toprule
+    \textbf{Metric} & \textbf{Value} \\
+    \midrule
+    Requests sent (k6) & 304,352 \\
+    Failed requests & 0 (0.000\,\%) \\
+    Shopper iterations & 76,088 \\
+    Average / peak request rate & 338 / 464 requests/s \\
+    Latency median / p90 / p95 & 71 / 115 / 142 ms \\
+    Maximum latency & 5.1 s \\
+    VMs before / at peak & 2 / 4 \\
+    Time to 3 VMs / 4 VMs & 108 s / 174 s after the start \\
+    Group CPU while holding 150 shoppers on 4 VMs & 43--49\,\% (target 60\,\%) \\
+    Requests counted by the load balancer, all 2xx & 304,702 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[
+        group style={group size=1 by 2, vertical sep=13mm, xticklabels at=edge bottom},
+        width=0.9\linewidth, xmin=0, xmax=31, grid=major, grid style={gray!20},
+        tick label style={font=\footnotesize}, label style={font=\footnotesize},
+        legend style={font=\scriptsize, draw=none, fill=white, fill opacity=0.8, text opacity=1},
+      ]
+      \nextgroupplot[height=5.6cm, ylabel={Requests/s}, ymin=0, ymax=520,
+        legend pos=north east]
+      \fill[accent!7] (axis cs:0,0) rectangle (axis cs:15,520);
+      \addplot[accent, very thick, mark=*, mark size=1pt] coordinates {
+        (0,1.1) (1,45.7) (2,116.2) (3,198.1) (4,319.6) (5,416.2) (6,428.5) (7,424.7) (8,453.0) (9,456.5)
+        (10,458.8) (11,463.9) (12,432.6) (13,462.1) (14,311.1) (15,84.5) (16,0) (17,0) (18,0) (19,0) (20,0)
+        (21,0) (22,0) (23,0) (24,0) (25,0) (26,0) (27,0) (28,0) (29,0) (30,0)};
+      \addlegendentry{Request rate (k6, per minute)}
+      \node[font=\scriptsize, text=accent, anchor=north west] at (axis cs:0.3,505) {k6 load running};
+
+      \nextgroupplot[height=5cm, ylabel={CPU \%}, ymin=0, ymax=125, xlabel={Minutes since the test started},
+        axis y line*=left, legend columns=2, legend style={at={(0.0,1.02)}, anchor=south west}]
+      \addplot[inkgrey, thick, dashed] coordinates {(0,60) (31,60)};
+      \addlegendentry{CPU target 60\,\%}
+      \addplot[accentlight, very thick] coordinates {
+        (0,24) (1,52) (2,77) (3,113) (4,109) (5,78) (6,57) (7,46) (8,45) (9,45) (10,45) (11,46) (12,43) (13,49)
+        (14,37) (15,20) (16,11) (17,9) (18,9) (19,9) (20,9) (21,9) (22,9) (23,9) (24,10) (25,10) (26,7)
+        (27,10) (28,9) (29,9) (30,9) (31,8)};
+      \addlegendentry{Mean CPU of the group}
+    \end{groupplot}
+    % VM count on a second axis over the lower plot
+    \begin{axis}[at={(group c1r2.south west)}, anchor=south west, width=0.9\linewidth, height=5cm,
+        xmin=0, xmax=31, ymin=0, ymax=5, axis y line*=right, axis x line=none,
+        ylabel={VMs}, ytick={0,1,2,3,4}, tick label style={font=\footnotesize}, label style={font=\footnotesize},
+        legend style={font=\scriptsize, draw=none, fill=white, at={(1.0,1.02)}, anchor=south east}]
+      \addplot[black, very thick, const plot] coordinates {
+        (0,2) (1.8,3) (2.9,4) (27,3) (31,3)};
+      \addlegendentry{Running VMs}
+    \end{axis}
+  \end{tikzpicture}
+  \caption{Load test: request rate (top); group CPU and number of VMs (bottom). Shaded: k6 running}%
+  \label{fig:load}
+\end{figure}
+
+\paragraph{Discussion.}
+The group reacted within two minutes: the third VM was created 108\,s after the start and the fourth 174\,s after,
+while the load was still ramping up. During that phase the mean CPU of the group briefly exceeded 100\,\%:
+\texttt{e2-small} VMs can burst above one core's worth of CPU, and the two new VMs were themselves starting a JVM.
+Once four VMs served the full load of 150 shoppers, the group's CPU settled at 43--49\,\%, below the 60\,\% target,
+and the autoscaler stopped adding VMs, so four was the right size for this load. Latency stayed low throughout
+(p95 142\,ms, most of it the network round trip from Vietnam to Singapore).
+Only 92 requests (0.03\,\%) took more than 2\,s (maximum 5.1\,s); 88 of them fell in the first four minutes, while the load was rising faster than the group was growing, and none failed.
+
+Scale-in is intentionally slow. The autoscaler waits for a 10-minute stabilisation window before removing capacity
+and, by our policy, removes at most one VM every 5 minutes. The first VM was removed about 11 minutes after the load ended,
+and the group returned to its minimum of two VMs afterwards. This avoids \emph{flapping}: a short pause in traffic does not throw away capacity
+that would be needed again a minute later.
+
+\subsection{Demonstration 3: instance failure and recovery}\label{sec:eval-failure}
+\paragraph{Method.} \file{scripts/gcp/failure-test.sh} sends a request to \texttt{/api/health} through the load balancer every 0.2\,s,
+records the status, latency and serving VM, and then breaks one VM in one of two ways:
+\begin{itemize}
+  \item \texttt{delete}: the VM is deleted, as if its host had failed; the group must notice and create a replacement;
+  \item \texttt{stop-app}: the application process is stopped while the VM stays up; only the health checks can notice.
+\end{itemize}
+The script stops when the broken VM's name (the group reuses it for the replacement) answers through the load balancer again,
+i.e.\ when the replacement is booted, healthy and in rotation.
+Times for each phase were taken from the Compute Engine audit logs.
+
+\paragraph{Result.} \Cref{tab:failure} summarises the three runs. \textbf{No probe request failed in any of them.}
+
+\begin{table}[H]
+  \centering
+  \caption{Instance-failure experiments}%
+  \label{tab:failure}
+  \begin{tabularx}{\linewidth}{@{}X r r r r r@{}}
+    \toprule
+    \textbf{Scenario} & \textbf{VMs} & \textbf{Probes} & \textbf{Failed} & \textbf{p95} & \textbf{Back in rotation} \\
+    \midrule
+    Delete VM, packages installed at boot & 2 & 1,079 & 0 & 159 ms & 415 s \\
+    Delete VM, baked image & 4 & 558 & 0 & 164 ms & 204 s \\
+    Stop application, baked image & 4 & 775 & 0 & 150 ms & 294 s \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[
+        width=0.9\linewidth, height=5.6cm, ybar stacked, bar width=2.6pt,
+        xmin=-5, xmax=445, ymin=0, ymax=40,
+        xlabel={Seconds since probing started}, ylabel={Probes answered per 10\,s},
+        tick label style={font=\footnotesize}, label style={font=\footnotesize},
+        legend style={font=\scriptsize, draw=none, at={(0.5,0.98)}, anchor=north, legend columns=2},
+        grid=major, grid style={gray!20}]
+      \addplot[fill=inkgrey!60, draw=none] coordinates {
+        (0,12) (10,13) (20,19) (30,19) (40,25) (50,23) (60,24) (70,25) (80,24) (90,25) (100,24) (110,25) (120,24) (130,24)
+        (140,25) (150,24) (160,25) (170,24) (180,24) (190,25) (200,24) (210,24) (220,24) (230,25) (240,24) (250,25)
+        (260,24) (270,25) (280,23) (290,23) (300,25) (310,24) (320,24) (330,24) (340,24) (350,24) (360,25) (370,24)
+        (380,24) (390,25) (400,23) (410,25) (420,24) (430,20)};
+      \addlegendentry{Surviving VM (zone b)}
+      \addplot[fill=accent, draw=none] coordinates {
+        (0,14) (10,12) (20,6) (30,5) (40,0) (50,0) (60,0) (70,0) (80,0) (90,0) (100,0) (110,0) (120,0) (130,0)
+        (140,0) (150,0) (160,0) (170,0) (180,0) (190,0) (200,0) (210,0) (220,0) (230,0) (240,0) (250,0)
+        (260,0) (270,0) (280,0) (290,0) (300,0) (310,0) (320,0) (330,0) (340,0) (350,0) (360,0) (370,0)
+        (380,0) (390,0) (400,0) (410,0) (420,1) (430,4)};
+      \addlegendentry{Deleted VM, then its replacement}
+    \end{axis}
+  \end{tikzpicture}
+  \caption{Failure test 1 (delete one of two VMs): which VM answered each probe. The surviving VM absorbs all traffic until the replacement returns}%
+  \label{fig:failure}
+\end{figure}
+
+\Cref{fig:recovery} breaks the recovery time into phases.
+
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[
+        xbar stacked, width=0.8\linewidth, height=4.6cm, bar width=9pt,
+        xmin=0, xmax=450, xlabel={Seconds from the failure until the replacement serves traffic},
+        symbolic y coords={stop,bake,boot}, ytick={stop,bake,boot}, yticklabels={Stop app (baked),Delete VM (baked),Delete VM (install at boot)},
+        y tick label style={font=\footnotesize}, tick label style={font=\footnotesize}, label style={font=\footnotesize},
+        legend style={font=\scriptsize, draw=none, at={(0.5,1.03)}, anchor=south, legend columns=3},
+        enlarge y limits=0.3, grid=major, grid style={gray!20},
+        nodes near coords, nodes near coords style={font=\scriptsize, text=white},
+        every node near coord/.append style={anchor=center}]
+      \addplot[fill=accentlight, draw=none] coordinates {(0,boot) (0,bake) (33,stop)};
+      \addlegendentry{Detection}
+      \addplot[fill=inkgrey!70, draw=none] coordinates {(108,boot) (113,bake) (170,stop)};
+      \addlegendentry{VM replaced by Compute Engine}
+      \addplot[fill=accent, draw=none] coordinates {(307,boot) (91,bake) (91,stop)};
+      \addlegendentry{Boot until healthy}
+    \end{axis}
+  \end{tikzpicture}
+  \caption{Phases of recovery in the three failure tests (stop-app phases approximate)}%
+  \label{fig:recovery}
+\end{figure}
+
+\paragraph{Discussion.} Recovery has two separate parts, and the experiments show both.
+\begin{itemize}
+  \item \textbf{Protecting users} is fast: within seconds the load balancer's health check (every 5\,s, two failures) removes the broken VM
+    and sends its share of traffic to the others. In \cref{fig:failure} the surviving VM's share doubles from about 12 to about 24 probes per 10\,s.
+    Graceful shutdown and connection draining ensure that requests already in flight on a VM being deleted complete.
+  \item \textbf{Restoring capacity} is slower and depends on boot time. With packages installed at boot, a replacement needed 307\,s from creation to healthy;
+    with the baked image, 91\,s. The time Compute Engine needs to tear down and recreate the VM (108--170\,s) is outside our control.
+\end{itemize}
+In the \texttt{stop-app} case the VM itself is healthy, so only the application health check can detect the problem:
+the autohealing check (three failures 10\,s apart) declared the VM unhealthy 33\,s after the process stopped, and the group recreated it.
+This is the scenario in which autohealing is essential: without it the VM would stay broken forever, unnoticed except for the reduced capacity.
+
+The first test ran with two VMs, the worst case: losing one VM halves the capacity. The other two ran when the group had four VMs.
+In all three, the remaining capacity was enough for the probe traffic; under heavy load, losing a VM would also make the autoscaler add capacity.
+
+\subsection{Zero-downtime release}\label{sec:eval-rolling}
+Switching the instance template to the baked image exercised the rolling-update policy on a running group of four VMs.
+\texttt{terraform apply} completed in 66\,s; the group then replaced the VMs two at a time (surge 2, unavailable 0).
+Each new VM was healthy about 65\,s after creation, and the whole group was replaced in about 8 minutes.
+Requests sent through the load balancer during the roll all returned HTTP 200.
+This verifies R1 and R2: changing the infrastructure is a one-line change to code followed by one command, and users notice nothing.
+
+\subsection{Security and isolation}\label{sec:eval-security}
+The isolation requirements were checked against the live resources rather than the configuration alone (\cref{tab:security-check}).
+
+\begin{table}[H]
+  \centering
+  \caption{Verification of isolation requirements on the live stack}%
+  \label{tab:security-check}
+  \begin{tabularx}{\linewidth}{@{}l X l@{}}
+    \toprule
+    \textbf{Req.} & \textbf{Check} & \textbf{Observed} \\
+    \midrule
+    R7 & \texttt{gcloud compute instances list}: external IP of each VM & None (internal \texttt{10.10.0.x} only) \\
+    R7 & \texttt{gcloud sql instances describe}: IP addresses & One, \texttt{10.105.48.3}, type \texttt{PRIVATE} \\
+    R8 & Cloud SQL \texttt{ipv4Enabled} / \texttt{sslMode} & \texttt{False} / \texttt{ENCRYPTED\_ONLY} \\
+    R8 & VPC ingress rules & Only 8081 from LB ranges, 22 from IAP \\
+    R9 & Instance template metadata & Only secret \emph{names}, no values \\
+    R10 & IAM bindings of the service account & 2 project roles, 2 secrets, 2 buckets \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\subsection{Monitoring and logging}\label{sec:eval-monitoring}
+The metrics behind the dashboard were read back through the Cloud Monitoring API after the experiments:
+the group CPU series of \cref{fig:load} comes from it, and the load balancer counted 304,702 requests in the load-test window, all in the 2xx class,
+consistent with the 304,352 sent by k6 (the difference is the uptime check and our own probes).
+Application logs arrived in Cloud Logging with their severities parsed (for one day of operation: 443 \texttt{INFO} and 19 \texttt{WARNING} entries, no \texttt{ERROR}),
+so the query \texttt{log\_id("diyshop-app") AND severity>=WARNING} isolates problems.
+The load balancer's request logs record the serving VM of every request, which was used to cross-check the load-balancing and failure experiments.
+The five alert policies were created and are evaluated continuously; because no notification e-mail was configured for the demonstration,
+their incidents appear only in the console (\cref{sec:limitations}).
+
+\subsection{Summary of results}
+\Cref{tab:req-results} maps every requirement to its outcome.
+
+\begin{table}[H]
+  \centering
+  \caption{Requirements and outcomes}%
+  \label{tab:req-results}
+  \begin{tabularx}{\linewidth}{@{}l X l@{}}
+    \toprule
+    \textbf{Req.} & \textbf{Evidence} & \textbf{Status} \\
+    \midrule
+    R1 & 48 resources from one \texttt{terraform apply}; template change in one command & Met \\
+    R2 & Rolling update of 4 VMs with HTTP 200 throughout & Met \\
+    R3 & 96 / 104 split over two zones & Met \\
+    R4 & 2 $\rightarrow$ 4 VMs within 174\,s under load, back to 2 afterwards & Met \\
+    R5 & 3 failure tests, 2,412 probes, 0 failed & Met \\
+    R6 & 8/8 seller calls succeed across VMs; session survives VM loss & Met \\
+    R7, R8 & No public IPs on VMs or DB; firewall and TLS verified & Met \\
+    R9, R10 & Secrets only in Secret Manager; least-privilege service account & Met \\
+    R11 & Logs with severity, VM/LB/DB metrics and dashboard in place; metrics match k6 & Met \\
+    R12 & 5 alert policies active; e-mail delivery not configured & Partly met \\
+    \bottomrule
+  \end{tabularx}
+\end{table}

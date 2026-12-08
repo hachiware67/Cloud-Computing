@@ -1,0 +1,87 @@
+\section{Introduction}\label{sec:intro}
+
+\subsection{Context}
+Running an application for real users is a different problem from writing it.
+A web shop that works on a developer's laptop still has to answer questions that the code alone cannot:
+what happens when ten times more customers arrive at once, when the machine serving them crashes in the middle of the night,
+who is allowed to reach the database, and how an operator finds out that something is wrong before the customers do.
+Cloud computing offers building blocks for each of these questions: on-demand virtual machines, managed load balancers,
+managed databases, programmable networks, identity and access management, and built-in monitoring.
+
+This project applies those building blocks to a concrete workload.
+Our group (\emph{siuuu}) designed, provisioned and evaluated a cloud infrastructure for \textbf{DIY Shop},
+an existing online store for handmade goods, and measured how that infrastructure behaves under load and under failure.
+
+\subsection{Problem statement}
+The project proposal (October 2026) identified four problems that a production deployment of the shop must solve:
+
+\begin{enumerate}[label=\textbf{P\arabic*.},leftmargin=*]
+  \item \textbf{Infrastructure management:} provision and redeploy resources consistently, without manual console work.
+  \item \textbf{Scalability and availability:} handle changes in demand and unhealthy instances without losing requests.
+  \item \textbf{Security and isolation:} keep data private and restrict access between tiers.
+  \item \textbf{Observability:} use metrics, logs and alarms to understand failures.
+\end{enumerate}
+
+\subsection{Objectives and scope}
+The objectives follow directly from these problems:
+
+\begin{itemize}
+  \item Run the shop behind a \textbf{load balancer} on an \textbf{autoscaled group of virtual machines spread over two zones}, with the application and data tiers in \textbf{private networking} and a \textbf{managed PostgreSQL} database.
+  \item Describe the whole infrastructure as \textbf{code}, so it can be created, changed and deleted with one command.
+  \item Isolate the tiers with \textbf{firewall rules and IAM}, and keep secrets out of code and images.
+  \item Collect \textbf{logs and metrics}, build a dashboard and define alert policies.
+  \item \textbf{Demonstrate and measure} load balancing, autoscaling under load, and recovery from instance failure.
+\end{itemize}
+
+As stated in the proposal, \textbf{database failover is outside the scope} of this evaluation: availability is studied at the application tier.
+
+\subsection{The workload: DIY Shop}
+DIY Shop is a bilingual (Vietnamese/English) storefront with guest checkout, cash-on-delivery and VietQR bank-transfer payment,
+order tracking, and a seller dashboard for managing products, stock, payments and orders (\cref{fig:storefront}).
+It is a Spring Boot~4 (Java~17) backend with a React~19 single-page frontend and a PostgreSQL database.
+The shop existed before this project (about 13,800 lines of code); in this project it plays the role of the \emph{workload under test}.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.85\linewidth,frame]{graphics/storefront.png}
+  \caption{The DIY Shop storefront, served by the deployed infrastructure at \url{https://136-81-124-148.nip.io}}%
+  \label{fig:storefront}
+\end{figure}
+
+\subsection{A cloud project, not a web-shop project}
+Because the workload is a web shop, it is worth stating clearly what this project is \emph{not}.
+\Cref{tab:cloud-vs-web} contrasts the two views.
+The work of this project is the infrastructure around the shop and the evidence that it behaves as intended;
+changes to the shop itself were limited to what is needed for it to run on many machines at once (\cref{sec:impl-app}).
+
+\begin{table}[H]
+  \centering
+  \caption{What distinguishes this cloud project from a web-shop project}%
+  \label{tab:cloud-vs-web}
+  \begin{tabularx}{\linewidth}{>{\bfseries}l X X}
+    \toprule
+                & \textbf{Web-shop project} & \textbf{This cloud project} \\
+    \midrule
+    Question    & Does the shop work? & Does it \emph{keep} working under load and failures, with data kept private? \\
+    Built       & Pages, cart, checkout & Network, autoscaling, autohealing, IAM, secrets, monitoring \\
+    Deliverable & Application code & Infrastructure as code and operations scripts \\
+    Runs on     & One server or a laptop & 2--4 VMs in two zones, load balancer, managed database \\
+    Evidence    & Feature walkthrough & Measurements: load test, failure tests, metrics, logs \\
+    The shop is & The product & The workload under test \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\subsection{Platform change: from AWS to Google Cloud}
+The proposal described the design with Amazon Web Services (EC2 Auto Scaling, Application Load Balancer, RDS, CloudFormation, CloudWatch).
+Opening an AWS account requires a payment card, which the group did not have; a \gcp{} free-trial account did not.
+The implementation therefore uses \gcp{}, with the \textbf{same architecture and the same evaluation goals}.
+\Cref{tab:aws-gcp} in \cref{sec:requirements} maps every planned AWS component to the service that implements it.
+
+\subsection{Report structure}
+\Cref{sec:background} introduces the cloud concepts the design relies on.
+\Cref{sec:requirements} turns the problems into requirements and maps them to \gcp{} services.
+\Cref{sec:design} presents the architecture, and \cref{sec:implementation} how it is built with Terraform, scripts and small application changes.
+\Cref{sec:evaluation} reports the experiments: load balancing, autoscaling under a 15-minute load test, three instance-failure tests, a zero-downtime release, and a verification of isolation and monitoring.
+\Cref{sec:discussion} discusses lessons learned, cost and limitations, and \cref{sec:conclusion} concludes.
+\Cref{app:reproduce} explains how to reproduce the deployment from scratch.

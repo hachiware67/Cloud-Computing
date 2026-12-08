@@ -94,12 +94,11 @@ Runs on `http://localhost:5173`. Vite proxies `/api/**` and `/media/**` to the b
 
 | URL                                | What                                                                            |
 | ---------------------------------- | ------------------------------------------------------------------------------- |
-| `http://localhost:5173`            | React storefront (catalog, product detail, VI/EN switch)                        |
-| `http://localhost:8081`            | Legacy static customer UI — still the only place with checkout + order tracking |
+| `http://localhost:5173`            | React storefront and seller dashboard (catalog, cart, checkout, order tracking) |
 | `http://localhost:8081/api/health` | Health check                                                                    |
 | `localhost:5432`                   | PostgreSQL                                                                      |
 
-The React app does not cover checkout or order tracking yet; those flows live in [`src/main/resources/static`](src/main/resources/static) until it does.
+`scripts/build-artifact.sh` bundles the React app into the jar, so a deployed build serves the storefront and the API on port 8081.
 
 ## Environment variables
 
@@ -121,12 +120,13 @@ Optional — sensible defaults for local development:
 | --------------------------------------- | -------------------------- | ------------------------------------------------- |
 | `BANK_TRANSFER_TEMPLATE`                | `compact`                  | VietQR image template                             |
 | `BANK_TRANSFER_PAYMENT_DUE_HOURS`       | `24`                       | Payment window for bank transfer orders           |
-| `IMAGE_STORAGE_PROVIDER`                | `local`                    | `local` or `s3`                                   |
+| `IMAGE_STORAGE_PROVIDER`                | `local`                    | `local`, `s3` or `gcs`                            |
 | `IMAGE_STORAGE_LOCAL_DIRECTORY`         | `./uploads/product-images` | Served at `/media/product-images/**`, Git-ignored |
 | `IMAGE_STORAGE_MAX_FILE_SIZE`           | `5MB`                      | JPEG, PNG, and WebP are accepted                  |
 | `IMAGE_STORAGE_S3_BUCKET`               | —                          | Required when the provider is `s3`                |
 | `AWS_REGION`                            | `ap-southeast-1`           | S3 region                                         |
 | `IMAGE_STORAGE_S3_URL_DURATION_MINUTES` | `60`                       | Lifetime of presigned display URLs                |
+| `IMAGE_STORAGE_GCS_BUCKET`              | —                          | Required when the provider is `gcs`               |
 
 The S3 adapter uses the AWS SDK default credential chain — use an IAM role rather than putting access keys in this repository. S3 objects stay private and API responses carry temporary presigned URLs.
 
@@ -224,8 +224,20 @@ docker compose down -v && docker compose up -d
 
 **Seller login returns 401.** Password is `seller123` and the hash in the environment must be the one written by `npm run generate:seller`. If you exported `DIY_SHOP_SELLER_PASSWORD_HASH` by hand, make sure it is a BCrypt hash and not the plain password.
 
+## Deploying to Google Cloud
+
+The project runs on Google Cloud behind a load balancer, with an autoscaled VM group across two zones and a private Cloud SQL database, all provisioned with Terraform:
+
+```bash
+scripts/gcp/deploy.sh     # build + create/update everything
+scripts/gcp/pause.sh      # stop VMs and DB, keep data
+scripts/gcp/resume.sh
+scripts/gcp/destroy.sh    # delete everything
+```
+
+Step-by-step instructions for a fresh project, plus the architecture, security, monitoring, costs and demo runbook (load test, failure test), are in [`infra/README.md`](infra/README.md#deploy-from-scratch). Cloud deployment additionally needs the Google Cloud CLI and Terraform ≥ 1.6.
+
 ## Project docs
 
 - Specification: [`docs/project-spec.md`](docs/project-spec.md)
-- Notes: [`docs/notes.md`](docs/notes.md)
 - ADR — independent React frontend: [`docs/adr/0001-independent-react-frontend.md`](docs/adr/0001-independent-react-frontend.md)

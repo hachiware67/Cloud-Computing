@@ -1,0 +1,27 @@
+\section{Reproducing the Deployment}\label{app:reproduce}
+
+The repository's \file{infra/README.md} gives the exact commands; this appendix summarises the procedure.
+
+\subsection*{Prerequisites}
+Google Cloud CLI, Terraform 1.6 or later, Node.js 20 or later and Docker (which builds the jar, so no local JDK is needed),
+and a \gcp{} project with billing enabled (a free-trial account is enough).
+
+\subsection*{Steps}
+\begin{enumerate}
+  \item Log in with the Google Cloud CLI (once for the CLI, once for application-default credentials used by Terraform) and select the project.
+  \item When deploying to a project other than the group's, delete the group's local Terraform state and variables file first.
+  \item Run \file{scripts/gcp/deploy.sh}. It enables the required APIs, generates a seller password, builds the jar, shows the Terraform plan,
+    applies it after confirmation (15--20 minutes the first time) and waits until the site answers.
+  \item Optionally run \file{scripts/gcp/build-image.sh} and then \file{deploy.sh} again, to move the group onto the baked image without downtime.
+\end{enumerate}
+
+\subsection*{Running the experiments}
+\begin{itemize}
+  \item Load balancing: request \texttt{/api/health} on the load balancer's URL several times and compare the reported VM and zone.
+  \item Autoscaling: \file{scripts/gcp/load-test.sh} (about 30 minutes including scale-in).
+  \item Instance failure: \file{scripts/gcp/failure-test.sh} in mode \texttt{delete} or \texttt{stop-app}.
+\end{itemize}
+
+\subsection*{Stopping}
+\file{scripts/gcp/pause.sh} stops the VMs and the database but keeps the data; \file{scripts/gcp/resume.sh} restarts them.
+\file{scripts/gcp/destroy.sh} deletes every resource.

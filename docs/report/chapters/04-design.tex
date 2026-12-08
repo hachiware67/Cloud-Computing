@@ -1,0 +1,196 @@
+\section{System Design}\label{sec:design}
+
+\subsection{Architecture overview}
+\Cref{fig:architecture} shows the deployed architecture.
+It keeps the three tiers of the proposal: a public entry point, a private application tier spread over two zones,
+and a private data tier.
+
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}[
+      font=\small,
+      node distance=6mm,
+      box/.style={draw=inkgrey, fill=white, rounded corners=2pt, align=center, minimum height=11mm, inner sep=3pt, line width=0.6pt},
+      hot/.style={box, draw=accent, fill=accent!8, line width=1pt},
+      svc/.style={box, minimum height=9mm, font=\footnotesize, text width=21mm},
+      req/.style={-{Latex[length=2.2mm]}, line width=0.9pt, inkgrey},
+      aux/.style={-{Latex[length=2mm]}, dashed, line width=0.7pt, gray},
+    ]
+    % Nodes
+    \node[box, text width=17mm] (users) {\textbf{Users}\\[-1pt]{\scriptsize HTTP(S)}};
+    \node[hot, right=7mm of users, text width=23mm, minimum height=16mm] (lb) {\textbf{Application Load Balancer}\\[-1pt]{\scriptsize global IP, TLS}};
+    \node[box, right=12mm of lb, yshift=14mm, text width=27mm] (vma) {\textbf{App VM}\\[-1pt]{\scriptsize zone a}};
+    \node[box, right=12mm of lb, yshift=-14mm, text width=27mm] (vmb) {\textbf{App VM}\\[-1pt]{\scriptsize zone b}};
+    \node[font=\scriptsize, align=center, text=inkgrey] at ($(vma)!0.5!(vmb)$) {Managed Instance Group\\autoscale 2--4\\autohealing};
+    \node[box, right=27mm of $(vma)!0.5!(vmb)$, text width=22mm, minimum height=14mm] (sql) {\textbf{Cloud SQL}\\[-1pt]{\scriptsize PostgreSQL 16\\private IP, TLS}};
+    % Supporting services row
+    \node[svc, below=12mm of vmb, xshift=-14mm] (nat) {\textbf{Cloud NAT}\\outbound only};
+    \node[svc, right=3mm of nat] (gcs) {\textbf{Cloud Storage}\\images, releases};
+    \node[svc, right=3mm of gcs] (sm) {\textbf{Secret Manager}\\passwords};
+    \node[svc, right=3mm of sm] (mon) {\textbf{Monitoring}\\\textbf{\& Logging}};
+    % Panels
+    \begin{scope}[on background layer]
+      \node[draw=gray!60, fill=panelgrey, rounded corners=3pt, inner sep=4mm, fit=(vma)(vmb)(sql)(nat)(mon),
+            label={[font=\scriptsize\bfseries, text=inkgrey, anchor=north west]north west:VPC diyshop-vpc (no external IPs)}] (vpc) {};
+      \node[draw=gray!80, dashed, rounded corners=4pt, inner sep=3mm, fit=(lb)(vpc),
+            label={[font=\scriptsize\bfseries, text=inkgrey, anchor=south west]north west:Google Cloud, region asia-southeast1}] {};
+    \end{scope}
+    % Request path
+    \draw[req] (users) -- (lb);
+    \draw[req] (lb.east) -- ++(5mm,0) |- (vma.west);
+    \draw[req] (lb.east) -- ++(5mm,0) |- (vmb.west);
+    \draw[req] (vma.east) -- ++(5mm,0) |- (sql.west);
+    \draw[req] (vmb.east) -- ++(5mm,0) |- (sql.west);
+    % Supporting paths
+    \draw[aux] (vmb.south) -- ++(0,-5mm) -| (nat.north);
+    \draw[aux] (vmb.south) -- ++(0,-5mm) -| (gcs.north);
+    \draw[aux] (vmb.south) -- ++(0,-5mm) -| (sm.north);
+    \draw[aux] (vmb.south) -- ++(0,-5mm) -| (mon.north);
+  \end{tikzpicture}
+  \caption{Deployed architecture. Solid arrows: request path. Dashed arrows: supporting services reached privately (Private Google Access) or outbound through NAT}%
+  \label{fig:architecture}
+\end{figure}
+
+A request from a customer follows one path: the customer's browser resolves the load balancer's single global IP address,
+the load balancer terminates HTTP or HTTPS and forwards the request to a healthy VM in either zone,
+and the VM queries Cloud SQL over its private IP.
+VMs fetch their configuration from instance metadata, their secrets from Secret Manager and the application jar from a private bucket;
+they ship logs and metrics to Cloud Logging and Cloud Monitoring.
+None of these paths crosses the public Internet except the customer's own request and the VMs' outbound package downloads through Cloud NAT.
+
+\subsection{Network tier}\label{sec:design-network}
+The VPC \texttt{diyshop-vpc} is a custom-mode network with a single subnet, \texttt{10.10.0.0/24}, in \texttt{asia-southeast1}.
+A single subnet is enough because \gcp{} subnets are regional: they span every zone of the region.
+The subnet has \textbf{Private Google Access} enabled, so VMs without public IPs can still call Google APIs
+(Cloud Storage, Secret Manager, Logging, Monitoring). VPC Flow Logs are enabled at 50\,\% sampling for traffic analysis.
+
+A Cloud Router with \textbf{Cloud NAT} gives VMs outbound-only Internet access, which they need for operating-system packages.
+No inbound connection can be initiated through NAT.
+
+Cloud SQL lives in a Google-managed service network. \textbf{Private Service Access} reserves a \texttt{/20} internal range in our VPC
+and peers the two networks, so the database receives a private IP (\texttt{10.105.48.3}) reachable only from inside the VPC.
+
+\subsection{Compute tier}\label{sec:design-compute}
+The application runs on \texttt{e2-small} VMs (2 shared vCPUs, 2\,GB RAM) created from an \textbf{instance template}:
+Debian~12 (or the baked image of \cref{sec:lesson-boot}), a 10\,GB balanced persistent disk, \textbf{no external IP},
+Shielded VM (secure boot, vTPM, integrity monitoring), OS Login, and the dedicated service account.
+
+A \textbf{regional managed instance group} keeps the VMs spread evenly over zones \texttt{a} and \texttt{b}.
+\Cref{tab:scaling-policy} summarises its policies.
+Two separate health checks are used on purpose: the load balancer's check is strict (a VM leaves the rotation after two failed checks, 10\,s),
+while the autohealing check is lenient (three failed checks 10\,s apart), so a short hiccup only removes a VM from traffic
+instead of destroying it.
+
+\begin{table}[H]
+  \centering
+  \caption{Scaling, healing and update policies of the instance group}%
+  \label{tab:scaling-policy}
+  \begin{tabularx}{\linewidth}{@{}l X@{}}
+    \toprule
+    \textbf{Policy} & \textbf{Setting and reason} \\
+    \midrule
+    Size & Minimum 2 (one per zone), maximum 4 \\
+    Scale-out signal & Average CPU utilisation of the group, target 60\,\% \\
+    Initialisation period & 360\,s: a new VM's CPU is ignored while it boots (\cref{sec:lesson-boot}) \\
+    Scale-in control & At most 1 VM removed per 300\,s, so a short dip does not shed capacity \\
+    LB health check & \texttt{GET /api/health} every 5\,s, timeout 3\,s, unhealthy after 2 failures \\
+    Autohealing check & \texttt{GET /api/health} every 10\,s, timeout 5\,s, unhealthy after 3 failures; 300\,s initial delay \\
+    Rolling update & Proactive replace, max surge 2, max unavailable 0: new VMs start before old ones leave \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\subsection{Load-balancing tier}\label{sec:design-lb}
+The \textbf{global external Application Load Balancer} (scheme \texttt{EXTERNAL\_MANAGED}) consists of a reserved global IP,
+HTTP (port 80) and HTTPS (port 443) forwarding rules, target proxies, a URL map and one backend service pointing at the instance group.
+The backend uses utilisation-based balancing, a 30\,s request timeout and 30\,s connection draining, so in-flight requests on a VM
+that is being removed can finish.
+Request logging is enabled at 100\,\% sampling: every request is logged with its status, latency and the VM that served it.
+
+For HTTPS without buying a domain, the load balancer's IP is turned into a host name with the \texttt{nip.io} wildcard DNS service
+(\texttt{136-81-124-148.nip.io} resolves to \texttt{136.81.124.148}), and a \textbf{Google-managed certificate} is issued for that name.
+
+\subsection{Data tier}\label{sec:design-data}
+\textbf{Cloud SQL for PostgreSQL 16} (Enterprise edition, \texttt{db-g1-small}, 10\,GB SSD with auto-resize) stores all relational data:
+products, categories, orders, settings and, after the changes of \cref{sec:impl-app}, seller sessions.
+The instance has \textbf{no public IPv4 address} and requires \textbf{encrypted connections} (\texttt{ENCRYPTED\_ONLY}).
+Daily backups run at 02:00 Vietnam time. Query Insights and a slow-query log (statements above 500\,ms) support diagnosis.
+In line with the scope, the instance is zonal: there is no standby replica (\cref{sec:limitations}).
+
+\textbf{Cloud Storage} holds two buckets:
+\begin{itemize}
+  \item \texttt{\ldots-images}: product images, publicly readable (they are catalogue content) and writable only by the application's service account;
+  \item \texttt{\ldots-artifacts}: release jars, private with public-access prevention enforced and object versioning.
+\end{itemize}
+
+\subsection{Security design}\label{sec:design-security}
+Security follows defence in depth: each layer would still protect the data if another were misconfigured.
+
+\begin{description}[leftmargin=0pt]
+  \item[Network exposure.] Only the load balancer has a public address. VMs and the database have private addresses only.
+  \item[Firewall.] VPC ingress is denied by default. Exactly two rules open it, both scoped to the application VMs by network tag:
+    port 8081 from Google's load-balancer and health-check ranges (\texttt{35.191.0.0/16}, \texttt{130.211.0.0/22}),
+    and port 22 from the Identity-Aware Proxy range (\texttt{35.235.240.0/20}) for operator SSH, which itself requires an authenticated Google identity.
+  \item[Identity.] VMs run as a dedicated service account with: log writer and metric writer on the project;
+    accessor on its \emph{two} secrets only; object viewer on the artifacts bucket; object admin on the images bucket. Nothing else.
+  \item[Secrets.] The database password is generated by Terraform (32 characters) and, like the seller's BCrypt password hash,
+    stored in Secret Manager. VMs read them at boot into an environment file readable only by the application's system user (mode 600). They never appear in instance metadata or in an image.
+  \item[Transport.] Customers can use HTTPS with a managed certificate; application-to-database traffic is TLS-only.
+  \item[Application.] The shop's own controls remain: form login with BCrypt, CSRF protection, and sessions in the database.
+\end{description}
+
+\subsection{Observability design}\label{sec:design-monitoring}
+\Cref{tab:telemetry} lists the telemetry collected and its source.
+The \textbf{Ops Agent} on every VM ships the application's JSON log (Elastic Common Schema format) with the log level mapped to Cloud Logging's severity,
+so errors can be filtered and counted, and collects memory and disk metrics that the hypervisor cannot see.
+
+\begin{table}[H]
+  \centering
+  \caption{Telemetry collected by the system}%
+  \label{tab:telemetry}
+  \begin{tabularx}{\linewidth}{@{}l X l@{}}
+    \toprule
+    \textbf{Source} & \textbf{Data} & \textbf{Collector} \\
+    \midrule
+    Load balancer & Every request: status, latency, backend VM; request count and latency metrics & Built-in \\
+    VMs & CPU (hypervisor), memory and disk (agent), instance count & Compute Engine, Ops Agent \\
+    Application & Structured JSON logs with severity & Ops Agent \\
+    Database & CPU, connections, slow queries, Query Insights & Cloud SQL \\
+    Network & VPC flow logs, NAT errors, health-check state changes & Built-in \\
+    Outside view & Uptime check of \texttt{/api/health} every 60\,s & Cloud Monitoring \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+Five alert policies watch user-visible symptoms and one resource saturation (\cref{tab:alerts}).
+A dashboard with ten widgets groups request rate by response class and by zone, latency percentiles,
+instance count, CPU and memory per VM, database CPU and connections, the count of application errors and a live panel of warning and error logs.
+
+\begin{table}[H]
+  \centering
+  \caption{Alert policies}%
+  \label{tab:alerts}
+  \begin{tabularx}{\linewidth}{@{}l X@{}}
+    \toprule
+    \textbf{Alert} & \textbf{Condition} \\
+    \midrule
+    Site unreachable & Uptime check failing for 2 minutes \\
+    Server errors & More than 5 responses with status 5xx per minute at the load balancer \\
+    High latency & 95th-percentile load-balancer latency above 1\,s for 3 minutes \\
+    Application errors & More than 5 log entries with severity \texttt{ERROR} within 5 minutes (log-based metric) \\
+    Database load & Cloud SQL CPU above 80\,\% for 5 minutes \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\subsection{Deployment flow}\label{sec:design-deploy}
+A release is a single Spring Boot jar that already contains the React frontend.
+The deployment flow, run by \file{scripts/gcp/deploy.sh}, is:
+
+\begin{enumerate}
+  \item Build the frontend and package the jar (inside Docker, so no local JDK is needed).
+  \item \texttt{terraform apply}: the jar is uploaded under a name containing its MD5 hash, so a new build changes the object name,
+    which changes the instance template, which triggers a rolling update of the group.
+  \item The group creates new VMs (surge) from the new template; each VM downloads the jar at boot and starts the service.
+  \item When a new VM passes its health check it receives traffic, and an old VM is drained and deleted. Capacity never drops below the current size.
+\end{enumerate}

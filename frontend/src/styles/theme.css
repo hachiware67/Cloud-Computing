@@ -1,7 +1,6 @@
 @import "tailwindcss";
 
-/* Design foundation — plan.md §0. Token names match the plan exactly so the
-   stylesheet stays traceable to the design doc. */
+/* Design foundation: colour, type and spacing tokens for the whole storefront. */
 @theme {
   --color-brand: #006241;
   --color-action: #00754a;

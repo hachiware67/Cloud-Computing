@@ -12,6 +12,7 @@ public class ProductImageStorageProperties {
     private Path localDirectory = Path.of("./uploads/product-images");
     private DataSize maxFileSize = DataSize.ofMegabytes(5);
     private final S3 s3 = new S3();
+    private final Gcs gcs = new Gcs();
 
     public String getProvider() {
         return provider;
@@ -39,6 +40,22 @@ public class ProductImageStorageProperties {
 
     public S3 getS3() {
         return s3;
+    }
+
+    public Gcs getGcs() {
+        return gcs;
+    }
+
+    public static class Gcs {
+        private String bucket;
+
+        public String getBucket() {
+            return bucket;
+        }
+
+        public void setBucket(String bucket) {
+            this.bucket = bucket;
+        }
     }
 
     public static class S3 {

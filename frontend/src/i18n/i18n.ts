@@ -16,7 +16,7 @@ function isSupported(language: string | null): language is SupportedLanguage {
 const stored = localStorage.getItem(languageStorageKey);
 const browser = navigator.language.split("-")[0];
 
-// Storefront defaults to Vietnamese — CONTEXT.md
+// Storefront defaults to Vietnamese
 const initialLanguage = isSupported(stored) ? stored : isSupported(browser) ? browser : "vi";
 
 i18n.use(initReactI18next).init({

@@ -1,0 +1,55 @@
+\section{Background}\label{sec:background}
+
+This section summarises the cloud-computing concepts on which the design relies.
+
+\subsection{Cloud service models and regions}
+The NIST definition describes cloud computing as on-demand network access to a shared pool of configurable resources
+that can be provisioned and released rapidly with minimal management effort.
+This project works mainly at the \textbf{Infrastructure-as-a-Service} (IaaS) level (virtual machines, networks, disks),
+combined with managed \textbf{Platform} services where operating the component ourselves brings no learning value
+(managed PostgreSQL, object storage, secret storage, monitoring).
+
+A cloud provider groups its data centres into \textbf{regions}, each split into several \textbf{zones}.
+Zones in a region have independent power, cooling and networking, so a failure in one zone should not affect another.
+Spreading instances over at least two zones is the basic way to make a service survive the loss of a machine or of a zone.
+All resources of this project are in region \texttt{asia-southeast1} (Singapore), the closest to Vietnam, with instances in zones \texttt{a} and \texttt{b}.
+
+\subsection{Load balancing and health checks}
+A \textbf{load balancer} gives clients a single, stable address and distributes their requests over a pool of backends.
+It continuously sends \textbf{health checks} to every backend and only routes traffic to those that answer correctly,
+so a broken backend leaves the rotation without any client noticing.
+\gcp's global external Application Load Balancer is a layer-7 (HTTP/HTTPS) proxy that runs on Google's edge network
+rather than inside the customer's network; it terminates TLS and forwards requests to backend instance groups.
+
+\subsection{Horizontal scaling, autoscaling and autohealing}
+\textbf{Vertical scaling} gives a machine more CPU and memory; \textbf{horizontal scaling} adds more machines.
+Horizontal scaling has no hard upper limit and improves availability at the same time, but it requires the application
+to be \emph{stateless}: any request must be servable by any instance, so state such as user sessions or uploaded files
+must live outside the instance.
+
+A \textbf{managed instance group} (MIG) on \gcp{} keeps a set of identical VMs created from an \emph{instance template}.
+An \textbf{autoscaler} attached to the group adjusts the number of VMs to keep a metric (here, average CPU utilisation) near a target.
+\textbf{Autohealing} recreates any VM whose application stops passing an HTTP health check.
+A \emph{regional} MIG distributes its VMs evenly over several zones of a region.
+
+\subsection{Infrastructure as Code}
+\textbf{Infrastructure as Code} (IaC) describes infrastructure in versioned text files instead of creating it by hand in a web console.
+A tool compares the description with what exists and makes only the necessary changes.
+The benefits relevant to problem P1 are \emph{repeatability} (the same files always produce the same stack),
+\emph{reviewability} (changes are diffs), and \emph{disposability} (the stack can be deleted and recreated, which keeps cost under control).
+This project uses \textbf{Terraform}, whose \texttt{google} provider covers every service used.
+
+\subsection{Network isolation and least privilege}
+A \textbf{Virtual Private Cloud} (VPC) is a private network inside the provider.
+Resources without a public IP address cannot be reached from the Internet at all; they can still reach out through
+a \textbf{NAT} gateway, and reach the provider's own APIs through private access paths.
+\textbf{Firewall rules} (security groups in AWS) restrict which sources may open connections to which ports.
+\textbf{Identity and Access Management} (IAM) controls what an identity, including a VM's service account, is allowed to do with cloud APIs.
+The principle of \emph{least privilege} grants each identity only the permissions it needs.
+
+\subsection{Observability}
+Observability is the ability to understand the internal state of a system from the data it emits.
+Three kinds of data are used here: \textbf{metrics} (numeric time series such as CPU or request rate),
+\textbf{logs} (timestamped event records, here structured as JSON), and \textbf{uptime checks} (synthetic requests from outside).
+\textbf{Alert policies} turn metrics into notifications when a condition, such as an error rate above a threshold, holds for some time.
+The SRE literature recommends alerting on the symptoms users experience (latency, errors, availability) rather than on every internal cause; the alert policies of \cref{sec:design-monitoring} follow that advice.

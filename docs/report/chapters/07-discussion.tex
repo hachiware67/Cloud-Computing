@@ -1,0 +1,79 @@
+\section{Discussion}\label{sec:discussion}
+
+\subsection{Lesson 1: boot CPU fooled the autoscaler}\label{sec:lesson-boot}
+The first version of the stack used plain Debian images and a 180\,s autoscaler initialisation period.
+Shortly after deployment, with \emph{no traffic at all}, the group grew from two VMs to its maximum of four.
+The cause was the boot itself: a new VM installs Java and the Ops Agent with \texttt{apt}, then starts a JVM,
+and during that time its CPU utilisation reached 139--162\,\%. With a 180\,s window, part of a VM's boot counted as load,
+the group average exceeded 60\,\%, the autoscaler added a VM, whose own boot raised the average again.
+
+Two changes fixed it:
+\begin{enumerate}
+  \item \textbf{A longer initialisation period} (360\,s), longer than a complete boot, so the autoscaler never reads boot CPU as load.
+  \item \textbf{A baked image} with Java and the Ops Agent pre-installed (\file{build-image.sh}). A VM's time from creation to healthy dropped from
+    \textbf{307\,s to 91\,s}, which also shortens recovery after a failure by the same amount (\cref{fig:recovery}).
+\end{enumerate}
+
+The general lesson is that an autoscaling signal must measure \emph{demand}, and anything else that moves that signal, here the boot work,
+has to be excluded or removed. A request-based signal (requests per second per VM, which the load balancer provides) would avoid the problem
+entirely and is a natural next step.
+
+\subsection{Lesson 2: ``the group is stable'' is not ``users are served''}
+The first version of the failure test stopped when the instance group reported itself \emph{stable}.
+Its result, a replacement in a few seconds, was too good to be true: the deleted VM was still shutting down and still answering,
+and the group's notion of stable did not mean the replacement was serving.
+The test now waits until the victim's name, reused by the replacement, answers through the load balancer again,
+and phases were re-measured from the audit logs. Measuring from the user's side, through the same path a customer uses, is what makes the numbers in \cref{tab:failure} trustworthy.
+
+\subsection{Lesson 3: monitoring as code has sharp edges}
+Writing the monitoring in Terraform paid off (the dashboard and alerts are recreated with the stack), but two errors only appeared at apply time:
+the load balancer's metrics must be filtered by the \texttt{https\_lb\_rule} resource and its \texttt{url\_map\_name} label,
+and the response-class label is an integer (\texttt{500}), not a string (\texttt{"5xx"}).
+The dashboard is generated from a JSON template; escaping a filter string inside JSON inside HCL required care.
+Running \texttt{terraform validate} in CI catches syntax errors but not these semantic ones; only a real \texttt{apply} does.
+
+\subsection{Lesson 4: stateless is a property of the application}
+The infrastructure could balance and replace VMs from the first day, but the application was not ready:
+seller sessions were lost whenever a request reached another VM, and uploaded images existed on one VM's disk only.
+Horizontal scaling is a contract between the platform and the application; the four changes of \cref{sec:impl-app} were small
+but without them the load balancer would have broken the seller dashboard.
+
+\subsection{Cost}\label{sec:cost}
+\Cref{tab:cost} estimates the running cost in \texttt{asia-southeast1}. The whole project, including all experiments,
+fits comfortably within the free-trial credit. The \file{pause.sh} script keeps data but stops the expensive parts,
+and \file{destroy.sh} brings the cost to zero; because the stack is code, it can be recreated at any time.
+
+\begin{table}[H]
+  \centering
+  \caption{Estimated cost while running (USD per day)}%
+  \label{tab:cost}
+  \begin{tabular}{@{}lr@{}}
+    \toprule
+    \textbf{Item} & \textbf{Per day} \\
+    \midrule
+    2 $\times$ \texttt{e2-small} VMs (minimum size) & $\approx$ 1.0 \\
+    Cloud SQL \texttt{db-g1-small} with 10\,GB SSD & $\approx$ 0.9 \\
+    Load balancer forwarding rules & $\approx$ 0.6 \\
+    Cloud NAT, logging, monitoring, storage & $<$ 0.3 \\
+    \midrule
+    \textbf{Running} & $\approx$ \textbf{2.8} \\
+    Paused (forwarding rules and disks only) & $\approx$ 0.7 \\
+    Destroyed & 0 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{Limitations and future work}\label{sec:limitations}
+\begin{itemize}
+  \item \textbf{The database is a single point of failure.} As scoped in the proposal, Cloud SQL runs in one zone.
+    Enabling high availability (\texttt{availability\_type = "REGIONAL"}) adds a synchronous standby in another zone with automatic failover,
+    at about twice the database cost; testing that failover would be the natural continuation of this project.
+  \item \textbf{CPU-based scaling.} Scaling on load-balancer requests per VM would react to demand directly and be immune to boot CPU.
+  \item \textbf{Image pipeline.} The baked image is built by a script; a Packer template rebuilt on a schedule would keep it patched.
+  \item \textbf{Releases from a laptop.} Deployment should run from CI, authenticated with Workload Identity Federation instead of a person's credentials,
+    with the Terraform state in a Cloud Storage backend with locking so several people can deploy safely.
+  \item \textbf{Alert delivery.} The alert policies exist but have no notification channel in the demonstration; setting \texttt{alert\_email} adds one.
+  \item \textbf{Domain and edge.} HTTPS uses a \texttt{nip.io} name; a real domain, Cloud Armor (rate limiting, WAF rules) and Cloud CDN for static files
+    would be needed for production.
+  \item \textbf{Single region.} The design survives the loss of a VM or a zone, not of the whole region.
+\end{itemize}

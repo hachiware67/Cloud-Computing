@@ -1,0 +1,22 @@
+\section{Conclusion}\label{sec:conclusion}
+
+This project took an existing e-commerce application and built, on \gcp{}, the infrastructure described in the group's proposal:
+a single public load balancer in front of an autoscaled, self-healing group of virtual machines spread over two zones,
+with the application and the managed PostgreSQL database kept on private addresses, and with logs, metrics, a dashboard and alerts.
+
+Each of the four problems of the proposal has a concrete answer:
+\begin{itemize}
+  \item \textbf{Infrastructure management:} 48 resources are defined in about 950 lines of Terraform; one command creates, updates or deletes the stack,
+    and a new release rolls out without downtime.
+  \item \textbf{Scalability and availability:} under 150 simulated shoppers the group grew from 2 to 4 VMs in under three minutes and served
+    304,352 requests with none failing and a 95th-percentile latency of 142\,ms; in three instance-failure experiments,
+    2,412 probe requests were sent and none failed, while the group replaced the broken VM on its own.
+  \item \textbf{Security and isolation:} only the load balancer is public; firewall rules, a least-privilege service account,
+    Secret Manager and TLS to the database restrict every path, and this was verified on the live resources.
+  \item \textbf{Observability:} structured application logs, VM, load-balancer and database metrics, a dashboard and five alert policies
+    made the experiments measurable and cross-checkable.
+\end{itemize}
+
+The experiments also produced lessons that a diagram alone would not show: an autoscaler can be misled by boot activity,
+a recovery measurement must be taken from the user's side, and horizontal scaling requires the application itself to be stateless.
+The main remaining weakness, the single-zone database, was outside the agreed scope and is the clearest next step.

@@ -1,0 +1,102 @@
+/* @theme siuuu
+ * Matches the group's original project_intro deck: white slides, rust header
+ * bar with a white bold title, IBM Plex Sans, page number bottom right.
+ */
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@300;400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap');
+
+:root {
+  --accent: #b94a2e;
+  --accent-soft: #fbece7;
+  --ink: #2b2b2b;
+  --body: #333;
+  --muted: #6b6b6b;
+  --line: #c9c9c9;
+  --panel: #f2f3f4;
+  --ok: #2f7d4f;
+}
+
+section {
+  width: 1280px;
+  height: 720px;
+  box-sizing: border-box;
+  background: #fff;
+  color: var(--body);
+  font-family: 'IBM Plex Sans', sans-serif;
+  font-size: 26px;
+  line-height: 1.45;
+  padding: 118px 72px 48px;
+  position: relative;
+}
+
+/* Slide title = full-width rust header bar */
+section h2 {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 80px;
+  margin: 0;
+  padding: 0 34px;
+  display: flex;
+  align-items: center;
+  background: var(--accent);
+  color: #fff;
+  font-size: 32px;
+  font-weight: 700;
+}
+
+section h3 {
+  margin: 0 0 10px;
+  font-size: 22px;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+section strong { color: var(--ink); font-weight: 700; }
+section ul { margin: 0; padding-left: 28px; }
+section li { margin: 10px 0; }
+section li::marker { color: var(--accent); }
+section code { font-family: 'IBM Plex Mono', monospace; font-size: 0.85em; background: var(--panel); padding: 1px 6px; border-radius: 4px; color: var(--ink); }
+
+section table { border-collapse: collapse; font-size: 20px; width: 100%; }
+section th { text-align: left; color: var(--muted); font-weight: 600; border-bottom: 2px solid var(--accent); padding: 6px 10px; background: none; }
+section td { border-bottom: 1px solid #e3e3e3; padding: 6px 10px; background: none; }
+section tr { background: none !important; }
+
+/* "Initial scope:"-style closing note */
+.note { position: absolute; left: 72px; right: 110px; bottom: 50px; font-size: 23px; }
+.note b { color: var(--accent); }
+.caption { text-align: center; font-size: 20px; color: var(--ink); margin-top: 8px; }
+.caption small { display: block; color: var(--muted); font-size: 17px; }
+
+/* Page number, bottom right */
+section::after { position: absolute; right: 40px; bottom: 22px; padding: 0; color: var(--muted); font-size: 18px; }
+
+/* Title slide */
+section.title { padding: 110px 90px 60px; }
+section.title h1 { font-size: 66px; font-weight: 300; line-height: 1.12; color: var(--ink); margin: 0; }
+section.title .sub { font-size: 30px; color: var(--muted); margin: 26px 0 0; }
+section.title .rule { width: 128px; height: 5px; background: var(--accent); margin: 52px 0 40px; }
+section.title .group { font-size: 26px; color: var(--ink); line-height: 1.5; }
+section.title .meta { font-size: 21px; color: var(--muted); margin-top: 18px; line-height: 1.5; }
+
+/* Boxes for diagrams and cards */
+.box { background: #fff; border: 1.5px solid var(--line); border-radius: 6px; text-align: center; padding: 8px 10px; color: var(--ink); }
+.box b { display: block; font-size: 22px; }
+.box span { font-size: 17px; color: var(--muted); }
+.diagram .box { position: absolute; box-sizing: border-box; display: flex; flex-direction: column; justify-content: center; padding: 4px 8px; line-height: 1.25; }
+.diagram .box b { font-size: 20px; }
+.diagram .box.small b { font-size: 17px; }
+.diagram .box.small span { font-size: 15px; }
+.box.hot { background: var(--accent-soft); border-color: var(--accent); }
+.panel { background: var(--panel); border: 1.5px solid var(--line); border-radius: 6px; }
+.panel-label { font-size: 15px; letter-spacing: 0.04em; color: var(--muted); text-transform: uppercase; text-align: center; }
+
+.cols { display: flex; gap: 28px; }
+.cols > div { flex: 1; }
+.card { border: 1.5px solid var(--line); border-top: 4px solid var(--accent); border-radius: 6px; padding: 14px 18px; }
+.card h3 { margin-bottom: 6px; }
+.card p { margin: 0; font-size: 20px; }
+
+.stat { font-size: 44px; font-weight: 600; color: var(--accent); line-height: 1.1; }
+.stat-label { font-size: 18px; color: var(--muted); }

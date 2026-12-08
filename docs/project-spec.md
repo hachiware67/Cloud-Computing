@@ -1,12 +1,12 @@
 # DIY Shop Project Specification
 
-DIY Shop is a web-based storefront for handmade goods and artwork. The first release is built for one real seller and real customers, with AWS integration included as a core project requirement. The long-term vision can expand toward a broader multi-seller marketplace, but the initial product is a single-seller shop.
+DIY Shop is a web-based storefront for handmade goods and artwork. The first release is built for one real seller and real customers, with cloud deployment on Google Cloud included as a core project requirement. The long-term vision can expand toward a broader multi-seller marketplace, but the initial product is a single-seller shop.
 
 ## 1. Product Vision
 
 The product exists to help a seller present handmade products online, receive orders, manage stock, and fulfill purchases through a simple operational workflow.
 
-The project also serves as an AWS-focused application project. AWS is not a side demo. It is part of the intended deployment and operations model for the first complete release.
+The project also serves as a Cloud Computing course project. The cloud is not a side demo: the shop is the workload for a Google Cloud infrastructure that must provision consistently, scale with demand, recover from failed instances, keep data private, and be observable. That infrastructure is described in [`infra/README.md`](../infra/README.md).
 
 ## 2. Product Scope Model
 
@@ -16,11 +16,11 @@ The project also serves as an AWS-focused application project. AWS is not a side
 - Real product catalog
 - Real shipping flow
 - Real seller operations dashboard
-- AWS-based deployment and supporting services
+- Google Cloud deployment and supporting services
 
 ### Long-term expansion path
 - Possible move to multi-seller marketplace later
-- Possible future migration away from AWS if cost becomes a concern
+- Possible move to managed platforms (Cloud Run, GKE) if operating VMs becomes a burden
 - Marketplace-specific roles and workflows are part of the full project vision, not the MVP build order
 
 ## 3. Business Context
@@ -30,13 +30,14 @@ The project also serves as an AWS-focused application project. AWS is not a side
 - The product must be usable as an actual storefront, not only as a prototype
 
 ### Platform constraint
-- AWS integration is required in the first completed version
-- Current target services are based on the project draft sheets:
-  - AWS Elastic Beanstalk
-  - AWS RDS PostgreSQL
-  - AWS S3
-  - AWS CloudWatch
-  - GitHub Actions
+- Cloud deployment is required in the first completed version
+- The project proposal planned AWS; the implementation uses Google Cloud, with the same architecture:
+  - Compute Engine Managed Instance Group behind an External Application Load Balancer
+  - Cloud SQL for PostgreSQL
+  - Cloud Storage
+  - Cloud Monitoring and Cloud Logging
+  - Terraform for infrastructure as code
+  - GitHub Actions for CI
 
 ## 4. Users and Roles
 
@@ -90,8 +91,8 @@ The full project vision includes:
 - admin capabilities
 - reviews
 - statistics
-- CloudWatch monitoring
-- CI/CD deployment
+- Cloud Monitoring and Cloud Logging
+- CI and scripted deployment
 
 Not all of these belong in MVP.
 
@@ -103,7 +104,7 @@ The MVP is a **single-seller bilingual storefront with guest checkout**, invento
 - let customers browse and order products
 - let the seller manage products and stock
 - let the seller confirm transfer payments and update order progress
-- let the system run on AWS-backed infrastructure
+- let the system run on Google Cloud infrastructure that scales and recovers on its own
 
 ## 8. MVP Functional Requirements
 
@@ -336,28 +337,34 @@ Storefront should expose direct seller contact links, such as:
 
 Internal chat/messaging is not part of MVP.
 
-## 9. AWS and Platform Scope
+## 9. Google Cloud and Platform Scope
 
-AWS is part of the planned first complete release.
+Google Cloud hosts the first complete release (region `asia-southeast1`). Every resource is defined in Terraform under [`infra/terraform`](../infra/terraform).
 
 ### Required services
-#### AWS RDS PostgreSQL
-Used for core relational business data, including products, categories, orders, order items, and related records.
+#### Cloud SQL for PostgreSQL
+Core relational business data: products, categories, orders, order items, settings, and seller sessions. Private IP only, TLS required, daily backups. Single-zone: database failover is outside the initial scope.
 
-#### AWS S3
-Used for product image storage. The database stores references, not image binaries.
+#### Cloud Storage
+Product image storage; the database stores object keys, not image binaries. A second, private bucket holds release jars.
 
-#### AWS Elastic Beanstalk
-Used to deploy and host the backend application.
+#### Compute Engine Managed Instance Group
+Runs the Spring Boot application (with the bundled React storefront) on 2–4 VMs across two zones, with no external IPs. Autoscaling on CPU and autohealing on an HTTP health check.
 
-#### AWS CloudWatch
-Used for logs and monitoring.
+#### External Application Load Balancer
+The only public entry point: one global IP, HTTP and HTTPS, health-checked backends in both zones.
+
+#### Secret Manager, Cloud NAT, firewall rules, IAM
+Secrets read by VMs at boot; outbound-only Internet for VMs; ingress limited to the load balancer; one least-privilege service account.
+
+#### Cloud Monitoring and Cloud Logging
+Application logs (Ops Agent), load balancer request logs, VM and database metrics, a dashboard, an uptime check, and alert policies.
 
 #### GitHub Actions
-Used for CI/CD and deployment automation.
+Continuous integration: backend tests, frontend lint/tests/build, Terraform validation.
 
 ### MVP platform expectation
-The project should be completed in a way that can run with these services, not as a local-only demonstration.
+The project must run on these services, not as a local-only demonstration, and its scaling and recovery must be demonstrated with measurements (load test, failure tests).
 
 ## 10. Out of MVP Scope
 
@@ -394,18 +401,18 @@ After MVP, the project can expand in these directions:
 - online payment gateway integration
 - automated unpaid-order expiration
 - more advanced analytics
-- possible post-internship migration away from AWS if cost becomes too high
+- high-availability database (regional Cloud SQL) and deployment from CI
 
 ## 12. Key Product Principles
 
 The spec is guided by these principles:
 - build for one real seller first
 - keep storefront practical and shippable
-- use AWS where it supports the real product and the internship requirement
+- use cloud services where they support the real product and the course requirements
 - do not overbuild marketplace complexity into MVP
 - keep payment and order concepts separate
 - prefer operational clarity over automation when the shop is still small
 
 ## 13. Summary of MVP in One Sentence
 
-A bilingual single-seller handmade-goods storefront on AWS where guests can browse and order products, pay by COD or VietQR-guided bank transfer, and the seller can manage catalog, stock, payments, and orders through an English-first dashboard.
+A bilingual single-seller handmade-goods storefront on Google Cloud where guests can browse and order products, pay by COD or VietQR-guided bank transfer, and the seller can manage catalog, stock, payments, and orders through an English-first dashboard.

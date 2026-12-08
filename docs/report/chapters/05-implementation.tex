@@ -1,0 +1,127 @@
+\section{Implementation}\label{sec:implementation}
+
+\subsection{Repository layout}
+\Cref{tab:layout} shows where each part of the project lives. Everything needed to recreate the deployment is in the repository.
+
+\begin{table}[H]
+  \centering
+  \caption{Repository layout (cloud-related parts)}%
+  \label{tab:layout}
+  \begin{tabularx}{\linewidth}{@{}l X@{}}
+    \toprule
+    \textbf{Path} & \textbf{Content} \\
+    \midrule
+    \file{infra/terraform/} & Terraform configuration, one file per tier, plus the VM startup script and dashboard template \\
+    \file{infra/README.md} & Architecture, deployment guide, operations, costs and demo runbook \\
+    \file{scripts/build-artifact.sh} & Builds the React frontend and packages it into the Spring Boot jar \\
+    \file{scripts/gcp/} & Lifecycle scripts (deploy, pause, resume, destroy, build-image) and experiment scripts (load test, failure test) \\
+    \file{loadtest/storefront.js} & k6 load-test scenario \\
+    \file{.github/workflows/ci.yml} & Continuous integration: backend tests, frontend lint/tests/build, Terraform validation \\
+    \file{results/} & Raw data and summaries of the experiments in \cref{sec:evaluation} \\
+    \file{src/}, \file{frontend/} & The DIY Shop application \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\subsection{Infrastructure as Code with Terraform}\label{sec:impl-terraform}
+The infrastructure is about 950 lines of Terraform, split by tier (\cref{tab:tf-files}).
+One \texttt{terraform apply} creates all 48 resources in dependency order: for example, the database waits for the private service peering,
+and the instance template waits until the service account can read its secrets.
+
+\begin{table}[H]
+  \centering
+  \caption{Terraform files and the resources they create}%
+  \label{tab:tf-files}
+  \begin{tabularx}{\linewidth}{@{}l X r@{}}
+    \toprule
+    \textbf{File} & \textbf{Content} & \textbf{Resources} \\
+    \midrule
+    \file{network.tf} & VPC, subnet, router, NAT, private service range and peering, 2 firewall rules & 8 \\
+    \file{database.tf} & Generated password, Cloud SQL instance, database, user & 4 \\
+    \file{storage\_secrets.tf} & 2 buckets and their IAM, release object, 2 secrets with versions and IAM & 12 \\
+    \file{compute.tf} & Service account and roles, instance template, autohealing check, group, autoscaler & 7 \\
+    \file{load\_balancer.tf} & IP, health check, backend, URL map, HTTP/HTTPS proxies and rules, certificate & 9 \\
+    \file{monitoring.tf} & Log-based metric, uptime check, 5 alert policies, dashboard & 8 \\
+    \midrule
+    \multicolumn{2}{@{}l}{\textbf{Total}} & \textbf{48} \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+Variables (\file{variables.tf}) expose the choices an operator may want to change: region and zones, machine type,
+minimum and maximum size, CPU target, database tier, whether to use the baked image, whether to enable HTTPS, and an alert e-mail address.
+
+The autoscaler keeps between 2 and 4 VMs at a 60\,\% CPU target, ignores a new VM's CPU for 360\,s (the reason is explained in \cref{sec:lesson-boot}),
+and removes at most one VM every 300\,s (\cref{tab:scaling-policy}).
+
+Requirement R8 is implemented by a firewall rule whose only sources are Google's load-balancer and health-check ranges (\texttt{35.191.0.0/16}, \texttt{130.211.0.0/22}) and whose only port is 8081: nothing else can open a connection to the application.
+
+The database's isolation is expressed in three settings of the Cloud SQL instance: no public IPv4 address, attachment to the project's VPC as its private network, and SSL mode \texttt{ENCRYPTED\_ONLY}.
+
+Secrets are created and shared with exactly one identity: one map lists the two secrets and their values, and the same map generates each secret,
+its current version and a \texttt{secretAccessor} binding for the application's service account only, so the three always stay in step.
+
+\subsection{VM bootstrap}\label{sec:impl-boot}
+Every VM runs the same startup script (\file{templates/startup.sh}, passed as instance metadata). On each boot it:
+
+\begin{enumerate}
+  \item installs Java~17 and the Ops Agent if they are missing (they are already present in the baked image);
+  \item configures the Ops Agent to read \file{/var/log/diyshop/app.log}, parse it as JSON and map \texttt{log.level} to severity;
+  \item downloads the release jar from the private artifacts bucket;
+  \item reads non-secret configuration from metadata (database host, bucket names, \ldots) and the two secrets from Secret Manager,
+    and writes them to an environment file readable only by the application user;
+  \item installs and starts a \texttt{systemd} service that runs the jar as an unprivileged user and restarts it if it crashes.
+\end{enumerate}
+
+In step~4 every value is shell-quoted before it is written; this matters because the BCrypt hash contains \texttt{\$} characters
+that would otherwise be expanded by the shell. The VM's own name and zone, read from the metadata server, are passed to the application as well.
+
+\paragraph{Baked image.} \file{scripts/gcp/build-image.sh} creates a temporary VM, installs Java and the Ops Agent,
+and saves its disk as an image in the family \texttt{diyshop-base}. When that family exists, \file{deploy.sh} tells Terraform to use it,
+and the startup script skips the installation. \Cref{sec:lesson-boot} quantifies the effect.
+
+\subsection{Application changes for horizontal scaling}\label{sec:impl-app}
+A program written for one server often stores state in that server's memory or disk. Four changes, about 200 lines in total,
+made DIY Shop safe to run on many interchangeable VMs.
+
+\begin{description}[leftmargin=0pt]
+  \item[Shared sessions.] Seller logins were held in the memory of the JVM, so a request reaching another VM appeared logged out,
+    and replacing a VM logged everyone out. Adding Spring Session JDBC stores sessions in PostgreSQL;
+    the tables are created by a new Flyway migration (\file{V10\_\_create\_spring\_session.sql}).
+  \item[Shared file storage.] Uploaded product images were written to the local disk, invisible to other VMs and lost when a VM is replaced.
+    A new \texttt{GcsProductImageStorage} implementation, selected by configuration, writes them to Cloud Storage and returns public URLs.
+  \item[Running behind a proxy.] \texttt{server.forward-headers-strategy=framework} makes the application trust the load balancer's
+    \texttt{X-Forwarded-*} headers (correct scheme and client address), and \texttt{server.shutdown=graceful} with a 20\,s timeout lets in-flight requests
+    finish when a VM is stopped.
+  \item[One artifact and visible routing.] \file{scripts/build-artifact.sh} bundles the React build into the jar, and a small
+    \texttt{SpaFallbackConfig} serves \file{index.html} for client-side routes such as \texttt{/products/3}.
+    \texttt{/api/health} now reports which VM and zone answered, which makes load balancing visible.
+\end{description}
+
+\subsection{Operations scripts}\label{sec:impl-scripts}
+Terraform describes \emph{what} exists; a handful of scripts in \file{scripts/gcp/} cover the operator's lifecycle (\cref{tab:scripts}).
+They all read resource names from Terraform outputs, so nothing is hard-coded twice.
+
+\begin{table}[H]
+  \centering
+  \caption{Operations and experiment scripts}%
+  \label{tab:scripts}
+  \begin{tabularx}{\linewidth}{@{}l X@{}}
+    \toprule
+    \textbf{Script} & \textbf{Purpose} \\
+    \midrule
+    \file{deploy.sh} & Enable APIs, generate the seller password on first run, build the jar, \texttt{terraform apply}, wait until the site answers \\
+    \file{pause.sh} / \file{resume.sh} & Stop autoscaling and resize the group to 0, stop Cloud SQL; and the reverse. Cuts cost to about USD~0.7/day while keeping data \\
+    \file{destroy.sh} & Delete the whole stack \\
+    \file{build-image.sh} & Bake the \texttt{diyshop-base} image \\
+    \file{load-test.sh} & Run the k6 scenario in Docker while sampling the group size; produce a per-minute summary \\
+    \file{failure-test.sh} & Probe \texttt{/api/health} five times per second through the load balancer, break one VM (\texttt{delete} or \texttt{stop-app}), wait until it serves again, and report failures and timings \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\subsection{Continuous integration}
+A GitHub Actions workflow runs on every push and pull request with three jobs:
+backend tests against a PostgreSQL service container, frontend lint, unit tests and build, and \texttt{terraform fmt -check} and \texttt{terraform validate}.
+At the time of writing the backend has 12 passing tests and the frontend 17.
+Deployment is deliberately not run from CI (\cref{sec:limitations}).
