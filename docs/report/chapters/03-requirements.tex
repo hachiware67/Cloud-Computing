@@ -17,32 +17,27 @@ Each requirement is checked in \cref{sec:evaluation}; the last column gives the 
   \bottomrule
   \endfoot
   R1  & The complete stack is defined in code and created, updated or deleted by one command. & P1 & \ref{sec:impl-terraform}, \ref{sec:eval-rolling} \\
-  R2  & A new application release is rolled out without downtime. & P1, P2 & \ref{sec:eval-rolling} \\
+  R2  & An instance-template change rolls out while the application remains responsive to probes. & P1, P2 & \ref{sec:eval-rolling} \\
   R3  & Users reach the shop through a single public load balancer that spreads requests over VMs in two zones. & P2 & \ref{sec:eval-lb} \\
   R4  & The number of VMs follows demand automatically, between a minimum of 2 and a maximum of 4. & P2 & \ref{sec:eval-scaling} \\
-  R5  & A failed VM, or a VM whose application stops, is removed from traffic and replaced automatically, without failed user requests. & P2 & \ref{sec:eval-failure} \\
+  R5  & The group replaces failed VMs. Health probes through the load balancer measure request failures and time to recover. & P2 & \ref{sec:eval-failure} \\
   R6  & A logged-in seller stays logged in whichever VM serves the request, and when a VM is replaced. & P2 & \ref{sec:eval-lb} \\
-  R7  & Application VMs and the database have no public IP address; only the load balancer is reachable from the Internet. & P3 & \ref{sec:eval-security} \\
+  R7  & Application VMs and the database have no public IP addresses. The load balancer is the public entry point for the application. & P3 & \ref{sec:eval-security} \\
   R8  & Only the load balancer may reach the application port; the database is reachable only from inside the VPC, over TLS. & P3 & \ref{sec:eval-security} \\
   R9  & Secrets (database password, seller password hash) are never stored in code, VM metadata or images. & P3 & \ref{sec:impl-terraform} \\
   R10 & VMs run under a dedicated identity with only the permissions they need. & P3 & \ref{sec:design-security} \\
   R11 & Application logs, VM metrics, load balancer metrics and database metrics are collected and shown on one dashboard. & P4 & \ref{sec:eval-monitoring} \\
-  R12 & Alert policies cover availability, server errors, latency, application errors and database load. & P4 & \ref{sec:eval-monitoring} \\
+  R12 & Alert policies cover availability, server errors, latency, application errors and database load, with notifications delivered to an operator. & P4 & \ref{sec:eval-monitoring} \\
 \end{longtable}
 
 \subsection{Choice of cloud provider}
-The design is provider-neutral; the provider was chosen for practical reasons.
-AWS requires a payment card to open an account, and the student sandboxes available to us restrict the services, IAM permissions and session length,
-which would not allow a stack that runs for days with its own IAM configuration.
-\gcp's free trial provides about USD~300 of credit for 90 days and allows every service used here.
+The AWS student sandboxes available to the group limited service access, IAM changes and session length.
+The group used a Google Cloud free-trial project to run the stack for several days with its own IAM configuration.
 
 \subsection{Mapping the planned AWS architecture to Google Cloud}
-\Cref{tab:aws-gcp} lists each component of the proposal and its \gcp{} implementation.
-Two differences are worth noting.
-First, \gcp's Application Load Balancer is a global service running on Google's edge network,
-so it needs no public subnet: the ``public ingress'' tier of the proposal is the load balancer itself,
-and the whole VPC contains only private resources.
-Second, a \emph{regional} managed instance group replaces the combination of an AWS Auto Scaling group and two subnets in two availability zones.
+\Cref{tab:aws-gcp} maps the main services. The global load balancer runs at Google's edge, so the VPC needs one private application subnet.
+A regional managed instance group places VMs in two zones within that subnet. The AWS plan specifies a private product-image bucket.
+The Google Cloud storefront fetches catalogue images directly from a publicly readable bucket.
 
 \begin{table}[H]
   \centering
@@ -59,8 +54,8 @@ Second, a \emph{regional} managed instance group replaces the combination of an 
     CloudFormation & Terraform (48 resources) \\
     Security groups & VPC firewall rules (default deny ingress) \\
     IAM roles & Dedicated service account with resource-level IAM bindings \\
-    (not in plan) & Secret Manager for the database password and seller password hash \\
-    (not in plan) & Cloud Storage for product images and release artifacts \\
+    AWS Secrets Manager & Secret Manager for the database password and seller password hash \\
+    Amazon S3 & Private release bucket and publicly readable catalogue-image bucket \\
     CloudWatch metrics, logs, alarms & Cloud Monitoring and Cloud Logging (Ops Agent), dashboard, uptime check, 5 alert policies \\
     \bottomrule
   \end{tabularx}

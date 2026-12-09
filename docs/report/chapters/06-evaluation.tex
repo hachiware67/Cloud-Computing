@@ -1,7 +1,13 @@
 \section{Evaluation}\label{sec:evaluation}
 
-All experiments were run on 8 December 2026 against the deployed stack, through the public load balancer,
-exactly as a customer would reach the shop. Raw data and summaries are in \file{results/}.
+We ran the experiments on 8 December 2026 against the deployed stack through the public load balancer.
+The scripts write raw data and summaries to a local \file{results/} directory. The repository includes the summary figures and tables in this report.
+
+\subsection{Experiment scope}\label{sec:eval-scope}
+The \href{https://github.com/Sheva2903/diy-shop/blob/cloud-computing/docs/cloud-project.md}{AWS handoff plan}
+calls for a fixed-one versus elastic one-to-three benchmark using the same traffic, and a recovery test under catalog traffic.
+The Google Cloud evaluation measures one elastic configuration with two to four VMs and uses health probes during recovery.
+The benchmark provides no estimate of how much autoscaling improved performance over a fixed fleet.
 
 \subsection{Deployment}\label{sec:eval-deploy}
 \file{scripts/gcp/deploy.sh} created the complete stack from an empty project.
@@ -104,20 +110,19 @@ and the autoscaler stopped adding VMs, so four was the right size for this load.
 (p95 142\,ms, most of it the network round trip from Vietnam to Singapore).
 Only 92 requests (0.03\,\%) took more than 2\,s (maximum 5.1\,s); 88 of them fell in the first four minutes, while the load was rising faster than the group was growing, and none failed.
 
-Scale-in is intentionally slow. The autoscaler waits for a 10-minute stabilisation window before removing capacity
-and, by our policy, removes at most one VM every 5 minutes. The first VM was removed about 11 minutes after the load ended,
-and the group returned to its minimum of two VMs afterwards. This avoids \emph{flapping}: a short pause in traffic does not throw away capacity
-that would be needed again a minute later.
+The scale-in policy allows the autoscaler to remove at most one VM every five minutes.
+The group dropped from four to three VMs after the load ended, as shown in the figure, and later returned to its minimum of two.
 
 \subsection{Demonstration 3: instance failure and recovery}\label{sec:eval-failure}
-\paragraph{Method.} \file{scripts/gcp/failure-test.sh} sends a request to \texttt{/api/health} through the load balancer every 0.2\,s,
-records the status, latency and serving VM, and then breaks one VM in one of two ways:
+\paragraph{Method.} \file{scripts/gcp/failure-test.sh} sends sequential \texttt{/api/health} requests through the load balancer
+and sleeps for 0.2\,s after recording each response. This endpoint identifies the serving VM and checks HTTP responsiveness.
+The test exercises neither database queries nor checkout. The script triggers one of two failures:
 \begin{itemize}
   \item \texttt{delete}: the VM is deleted, as if its host had failed; the group must notice and create a replacement;
   \item \texttt{stop-app}: the application process is stopped while the VM stays up; only the health checks can notice.
 \end{itemize}
-The script stops when the broken VM's name (the group reuses it for the replacement) answers through the load balancer again,
-i.e.\ when the replacement is booted, healthy and in rotation.
+The script watches for the affected VM name to disappear from the probe responses and then return. The group reuses the name for the replacement.
+The script stops waiting after ten minutes by default.
 Times for each phase were taken from the Compute Engine audit logs.
 
 \paragraph{Result.} \Cref{tab:failure} summarises the three runs. \textbf{No probe request failed in any of them.}
@@ -169,6 +174,7 @@ Times for each phase were taken from the Compute Engine audit logs.
 
 \begin{figure}[H]
   \centering
+  \begin{adjustbox}{max width=\linewidth}
   \begin{tikzpicture}
     \begin{axis}[
         xbar stacked, width=0.8\linewidth, height=4.6cm, bar width=9pt,
@@ -187,6 +193,7 @@ Times for each phase were taken from the Compute Engine audit logs.
       \addlegendentry{Boot until healthy}
     \end{axis}
   \end{tikzpicture}
+  \end{adjustbox}
   \caption{Phases of recovery in the three failure tests (stop-app phases approximate)}%
   \label{fig:recovery}
 \end{figure}
@@ -195,7 +202,7 @@ Times for each phase were taken from the Compute Engine audit logs.
 \begin{itemize}
   \item \textbf{Protecting users} is fast: within seconds the load balancer's health check (every 5\,s, two failures) removes the broken VM
     and sends its share of traffic to the others. In \cref{fig:failure} the surviving VM's share doubles from about 12 to about 24 probes per 10\,s.
-    Graceful shutdown and connection draining ensure that requests already in flight on a VM being deleted complete.
+    Graceful shutdown and connection draining give in-flight requests time to complete during planned removal.
   \item \textbf{Restoring capacity} is slower and depends on boot time. With packages installed at boot, a replacement needed 307\,s from creation to healthy;
     with the baked image, 91\,s. The time Compute Engine needs to tear down and recreate the VM (108--170\,s) is outside our control.
 \end{itemize}
@@ -203,15 +210,14 @@ In the \texttt{stop-app} case the VM itself is healthy, so only the application 
 the autohealing check (three failures 10\,s apart) declared the VM unhealthy 33\,s after the process stopped, and the group recreated it.
 This is the scenario in which autohealing is essential: without it the VM would stay broken forever, unnoticed except for the reduced capacity.
 
-The first test ran with two VMs, the worst case: losing one VM halves the capacity. The other two ran when the group had four VMs.
-In all three, the remaining capacity was enough for the probe traffic; under heavy load, losing a VM would also make the autoscaler add capacity.
+The first test ran with two VMs. The other two ran with four.
+In all three runs, the remaining VMs handled the probe traffic.
 
-\subsection{Zero-downtime release}\label{sec:eval-rolling}
+\subsection{Rolling instance-template update}\label{sec:eval-rolling}
 Switching the instance template to the baked image exercised the rolling-update policy on a running group of four VMs.
 \texttt{terraform apply} completed in 66\,s; the group then replaced the VMs two at a time (surge 2, unavailable 0).
 Each new VM was healthy about 65\,s after creation, and the whole group was replaced in about 8 minutes.
 Requests sent through the load balancer during the roll all returned HTTP 200.
-This verifies R1 and R2: changing the infrastructure is a one-line change to code followed by one command, and users notice nothing.
 
 \subsection{Security and isolation}\label{sec:eval-security}
 The isolation requirements were checked against the live resources rather than the configuration alone (\cref{tab:security-check}).
@@ -240,7 +246,7 @@ the group CPU series of \cref{fig:load} comes from it, and the load balancer cou
 consistent with the 304,352 sent by k6 (the difference is the uptime check and our own probes).
 Application logs arrived in Cloud Logging with their severities parsed (for one day of operation: 443 \texttt{INFO} and 19 \texttt{WARNING} entries, no \texttt{ERROR}),
 so the query \texttt{log\_id("diyshop-app") AND severity>=WARNING} isolates problems.
-The load balancer's request logs record the serving VM of every request, which was used to cross-check the load-balancing and failure experiments.
+We used the load balancer's request logs to cross-check which VMs served traffic during the load-balancing and failure experiments.
 The five alert policies were created and are evaluated continuously; because no notification e-mail was configured for the demonstration,
 their incidents appear only in the console (\cref{sec:limitations}).
 
@@ -262,8 +268,8 @@ their incidents appear only in the console (\cref{sec:limitations}).
     R5 & 3 failure tests, 2,412 probes, 0 failed & Met \\
     R6 & 8/8 seller calls succeed across VMs; session survives VM loss & Met \\
     R7, R8 & No public IPs on VMs or DB; firewall and TLS verified & Met \\
-    R9, R10 & Secrets only in Secret Manager; least-privilege service account & Met \\
-    R11 & Logs with severity, VM/LB/DB metrics and dashboard in place; metrics match k6 & Met \\
+    R9, R10 & Secret values absent from VM metadata and images; scoped service account & Met \\
+    R11 & Logs with severity, VM/LB/DB metrics and dashboard in place; request counts cross-checked against k6 & Met \\
     R12 & 5 alert policies active; e-mail delivery not configured & Partly met \\
     \bottomrule
   \end{tabularx}

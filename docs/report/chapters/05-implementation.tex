@@ -1,7 +1,7 @@
 \section{Implementation}\label{sec:implementation}
 
 \subsection{Repository layout}
-\Cref{tab:layout} shows where each part of the project lives. Everything needed to recreate the deployment is in the repository.
+The repository contains the application, infrastructure definitions and scripts. Deployment also requires a Google Cloud project with billing and credentials.
 
 \begin{table}[H]
   \centering
@@ -17,7 +17,7 @@
     \file{scripts/gcp/} & Lifecycle scripts (deploy, pause, resume, destroy, build-image) and experiment scripts (load test, failure test) \\
     \file{loadtest/storefront.js} & k6 load-test scenario \\
     \file{.github/workflows/ci.yml} & Continuous integration: backend tests, frontend lint/tests/build, Terraform validation \\
-    \file{results/} & Raw data and summaries of the experiments in \cref{sec:evaluation} \\
+    \file{results/} & Local output directory for raw data and summaries. Git ignores this directory. \\
     \file{src/}, \file{frontend/} & The DIY Shop application \\
     \bottomrule
   \end{tabularx}
@@ -81,8 +81,7 @@ and saves its disk as an image in the family \texttt{diyshop-base}. When that fa
 and the startup script skips the installation. \Cref{sec:lesson-boot} quantifies the effect.
 
 \subsection{Application changes for horizontal scaling}\label{sec:impl-app}
-A program written for one server often stores state in that server's memory or disk. Four changes, about 200 lines in total,
-made DIY Shop safe to run on many interchangeable VMs.
+The application stores sessions and product images outside the VM so requests can reach any healthy instance.
 
 \begin{description}[leftmargin=0pt]
   \item[Shared sessions.] Seller logins were held in the memory of the JVM, so a request reaching another VM appeared logged out,
@@ -99,8 +98,8 @@ made DIY Shop safe to run on many interchangeable VMs.
 \end{description}
 
 \subsection{Operations scripts}\label{sec:impl-scripts}
-Terraform describes \emph{what} exists; a handful of scripts in \file{scripts/gcp/} cover the operator's lifecycle (\cref{tab:scripts}).
-They all read resource names from Terraform outputs, so nothing is hard-coded twice.
+The pause, resume and experiment scripts use Terraform outputs from the deployed stack to locate resources.
+The image builder creates the base image separately.
 
 \begin{table}[H]
   \centering
@@ -111,17 +110,16 @@ They all read resource names from Terraform outputs, so nothing is hard-coded tw
     \textbf{Script} & \textbf{Purpose} \\
     \midrule
     \file{deploy.sh} & Enable APIs, generate the seller password on first run, build the jar, \texttt{terraform apply}, wait until the site answers \\
-    \file{pause.sh} / \file{resume.sh} & Stop autoscaling and resize the group to 0, stop Cloud SQL; and the reverse. Cuts cost to about USD~0.7/day while keeping data \\
-    \file{destroy.sh} & Delete the whole stack \\
+    \file{pause.sh} / \file{resume.sh} & Disable autoscaling, scale the group to zero and stop Cloud SQL, or bring them back online \\
+    \file{destroy.sh} & Delete the Terraform-managed resources \\
     \file{build-image.sh} & Bake the \texttt{diyshop-base} image \\
     \file{load-test.sh} & Run the k6 scenario in Docker while sampling the group size; produce a per-minute summary \\
-    \file{failure-test.sh} & Probe \texttt{/api/health} five times per second through the load balancer, break one VM (\texttt{delete} or \texttt{stop-app}), wait until it serves again, and report failures and timings \\
+    \file{failure-test.sh} & Probe \texttt{/api/health} through the load balancer, delete a VM or stop its application, and report failures and recovery timing \\
     \bottomrule
   \end{tabularx}
 \end{table}
 
 \subsection{Continuous integration}
-A GitHub Actions workflow runs on every push and pull request with three jobs:
-backend tests against a PostgreSQL service container, frontend lint, unit tests and build, and \texttt{terraform fmt -check} and \texttt{terraform validate}.
-At the time of writing the backend has 12 passing tests and the frontend 17.
-Deployment is deliberately not run from CI (\cref{sec:limitations}).
+The GitHub Actions workflow is configured for pushes to \texttt{main} and pull requests.
+It runs backend tests against PostgreSQL, checks and builds the frontend, and validates Terraform formatting and configuration.
+The deployment runs separately through \file{scripts/gcp/deploy.sh}.

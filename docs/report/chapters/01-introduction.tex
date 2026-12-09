@@ -1,16 +1,12 @@
 \section{Introduction}\label{sec:intro}
 
 \subsection{Context}
-Running an application for real users is a different problem from writing it.
-A web shop that works on a developer's laptop still has to answer questions that the code alone cannot:
-what happens when ten times more customers arrive at once, when the machine serving them crashes in the middle of the night,
-who is allowed to reach the database, and how an operator finds out that something is wrong before the customers do.
-Cloud computing offers building blocks for each of these questions: on-demand virtual machines, managed load balancers,
-managed databases, programmable networks, identity and access management, and built-in monitoring.
+Our group (\emph{siuuu}) deployed DIY Shop, an existing online store for handmade goods, on Google Cloud.
+We measured how the deployment handles rising demand and instance failures, checked network access to the app and database,
+and used monitoring data to track what happened during the tests.
 
-This project applies those building blocks to a concrete workload.
-Our group (\emph{siuuu}) designed, provisioned and evaluated a cloud infrastructure for \textbf{DIY Shop},
-an existing online store for handmade goods, and measured how that infrastructure behaves under load and under failure.
+Project repository on GitHub (\texttt{hoang} branch):\\
+\url{https://github.com/hachiware67/Cloud-Computing/tree/hoang}
 
 \subsection{Problem statement}
 The project proposal (October 2026) identified four problems that a production deployment of the shop must solve:
@@ -48,40 +44,6 @@ The shop existed before this project (about 13,800 lines of code); in this proje
   \label{fig:storefront}
 \end{figure}
 
-\subsection{A cloud project, not a web-shop project}
-Because the workload is a web shop, it is worth stating clearly what this project is \emph{not}.
-\Cref{tab:cloud-vs-web} contrasts the two views.
-The work of this project is the infrastructure around the shop and the evidence that it behaves as intended;
-changes to the shop itself were limited to what is needed for it to run on many machines at once (\cref{sec:impl-app}).
-
-\begin{table}[H]
-  \centering
-  \caption{What distinguishes this cloud project from a web-shop project}%
-  \label{tab:cloud-vs-web}
-  \begin{tabularx}{\linewidth}{>{\bfseries}l X X}
-    \toprule
-                & \textbf{Web-shop project} & \textbf{This cloud project} \\
-    \midrule
-    Question    & Does the shop work? & Does it \emph{keep} working under load and failures, with data kept private? \\
-    Built       & Pages, cart, checkout & Network, autoscaling, autohealing, IAM, secrets, monitoring \\
-    Deliverable & Application code & Infrastructure as code and operations scripts \\
-    Runs on     & One server or a laptop & 2--4 VMs in two zones, load balancer, managed database \\
-    Evidence    & Feature walkthrough & Measurements: load test, failure tests, metrics, logs \\
-    The shop is & The product & The workload under test \\
-    \bottomrule
-  \end{tabularx}
-\end{table}
-
-\subsection{Platform change: from AWS to Google Cloud}
-The proposal described the design with Amazon Web Services (EC2 Auto Scaling, Application Load Balancer, RDS, CloudFormation, CloudWatch).
-Opening an AWS account requires a payment card, which the group did not have; a \gcp{} free-trial account did not.
-The implementation therefore uses \gcp{}, with the \textbf{same architecture and the same evaluation goals}.
-\Cref{tab:aws-gcp} in \cref{sec:requirements} maps every planned AWS component to the service that implements it.
-
-\subsection{Report structure}
-\Cref{sec:background} introduces the cloud concepts the design relies on.
-\Cref{sec:requirements} turns the problems into requirements and maps them to \gcp{} services.
-\Cref{sec:design} presents the architecture, and \cref{sec:implementation} how it is built with Terraform, scripts and small application changes.
-\Cref{sec:evaluation} reports the experiments: load balancing, autoscaling under a 15-minute load test, three instance-failure tests, a zero-downtime release, and a verification of isolation and monitoring.
-\Cref{sec:discussion} discusses lessons learned, cost and limitations, and \cref{sec:conclusion} concludes.
-\Cref{app:reproduce} explains how to reproduce the deployment from scratch.
+\subsection{Platform choice}
+The AWS proposal and the Google Cloud deployment share the same goals for repeatable provisioning, multi-zone load balancing and instance recovery.
+\Cref{tab:aws-gcp} maps the services. \Cref{sec:eval-scope} explains where the experiments differ from the AWS plan.

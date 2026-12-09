@@ -9,10 +9,10 @@ and a \gcp{} project with billing enabled (a free-trial account is enough).
 \subsection*{Steps}
 \begin{enumerate}
   \item Log in with the Google Cloud CLI (once for the CLI, once for application-default credentials used by Terraform) and select the project.
-  \item When deploying to a project other than the group's, delete the group's local Terraform state and variables file first.
+  \item For a different Google Cloud project, use a fresh checkout with separate Terraform state and variable files. Keep the existing state for operating and removing the original deployment.
   \item Run \file{scripts/gcp/deploy.sh}. It enables the required APIs, generates a seller password, builds the jar, shows the Terraform plan,
     applies it after confirmation (15--20 minutes the first time) and waits until the site answers.
-  \item Optionally run \file{scripts/gcp/build-image.sh} and then \file{deploy.sh} again, to move the group onto the baked image without downtime.
+  \item Optionally run \file{scripts/gcp/build-image.sh} and then \file{deploy.sh} again to roll the baked image out to the group.
 \end{enumerate}
 
 \subsection*{Running the experiments}
@@ -23,5 +23,10 @@ and a \gcp{} project with billing enabled (a free-trial account is enough).
 \end{itemize}
 
 \subsection*{Stopping}
-\file{scripts/gcp/pause.sh} stops the VMs and the database but keeps the data; \file{scripts/gcp/resume.sh} restarts them.
-\file{scripts/gcp/destroy.sh} deletes every resource.
+\file{scripts/gcp/pause.sh} scales the VM group to zero and stops Cloud SQL compute while keeping data.
+\file{scripts/gcp/resume.sh} brings the shop back online. Forwarding rules and retained storage can still incur charges during a pause.
+
+Back up data before running \file{scripts/gcp/destroy.sh} with the Terraform state for the deployment.
+The script removes the Terraform-managed resources. Check separately for custom images and retained storage.
+If the entire project can be taken offline, \href{https://docs.cloud.google.com/billing/docs/how-to/modify-project\#disable-billing-for-a-project}{disabling project billing}
+stops new usage charges and can make resources unrecoverable.
